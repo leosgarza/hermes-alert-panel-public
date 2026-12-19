@@ -28,6 +28,7 @@ The backend always reports two sources: `kanban` and `cron`. The desktop accepts
 - Degraded with a known count: one or more sources failed. Badge `N!`, heading `Alerts — status incomplete · N known urgent`. The page never shows a clean `(0)` while data is incomplete.
 - Degraded with zero known: badge `?`, heading `Alerts — status incomplete`.
 - Missing source key, unreadable answer, or failed request: badge `?`, heading `Alerts — status unknown`.
+- Kanban board that cannot be confirmed: its folder, its archive record, or the current-board file cannot be read (a permission error, not a missing file). The Kanban source reads as an error, the badge is `?`, and the plugin never falls back to the default board's zero. See the fail-closed note in `dashboard/plugin_api.py` (`_active_board`).
 
 ## Verify
 
@@ -57,7 +58,10 @@ python3 packet/fixtures/render_shots.py --python <python with fastapi and uvicor
 
 Tested:
 - The backend under the same loading path the Hermes plugin host uses, serving sample data over HTTP.
-- Profile homes and Kanban board selection (`packet/fixtures/profile_home_check.py`): cron and state follow the served profile. The Kanban board stays on the shared root, even when the process is launched as a named profile or a secondary profile is served. Which named board is active follows the host's `get_current_board()` rules, checked on 16 layouts recorded from the host at hermes-agent commit `a4c1df0fc3`, including the false-zero reproduction (a blocked card on the default board still reads as 1, never 0). Pass a hermes-agent checkout as its second argument to run the check against the real `hermes_constants`, and against the real `kanban_home()`, `get_current_board()` and `kanban_db_path()` when that checkout's `hermes_cli.kanban_db` imports; otherwise the run prints a note and checks only the recorded answers.
+- Profile homes and Kanban board selection (`packet/fixtures/profile_home_check.py`): cron and state follow the served profile. The Kanban board stays on the shared root, even when the process is launched as a named profile or a secondary profile is served. Which named board is active follows the host's `get_current_board()` rules, checked on 16 layouts recorded from the host at hermes-agent commit `a4c1df0fc3`, including the false-zero reproduction (a blocked card on the default board still reads as 1, never 0).
+- Unreadable Kanban boards (`profile_home_check.py`, four access-error cases): a named board whose folder is unreadable, selected by the current-board file or by `HERMES_KANBAN_BOARD`; a named board whose archive record is unreadable; and an unreadable current-board file. Each must read as unknown (source error, badge `?`), never as the default board's calm zero. This is an intentional divergence from the host, which on Python 3.14 falls through to the default board for these cases. Missing and archived boards still follow the host exactly.
+- Pass a hermes-agent checkout as the check's second argument (run it with that checkout's Python, 3.10 or newer) to use the real `hermes_constants` for the profile binding and the shared root.
+- The shipped check does not import `hermes_cli`. A direct import of that private module is a catalog validator warning (rule 9). The live comparison with the host's `kanban_home()`, `get_current_board()` and `kanban_db_path()` was run from a development probe that is not part of the shipped tree. Its evidence: 35 of 35 live checks passed on Python 3.14.7 against the hermes-agent fork checkout and against hermes-agent commit `a4c1df0fc3`.
 - The desktop's real parsing, badge and heading functions, evaluated on each answer.
 - Park, un-park, ignore and un-ignore round trips, which write only the plugin's own state file.
 

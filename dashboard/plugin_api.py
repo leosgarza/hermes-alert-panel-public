@@ -28,6 +28,7 @@ visible and degrades the badge.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import fcntl
 import json
@@ -193,8 +194,13 @@ def _shared_root_of(home: Path) -> Path:
 #      it archives the active board (kanban_db_boards.py:178-179), so an archived current file is stale.
 #   4. Otherwise "default" (464), whose DB is <root>/kanban.db (kanban_db_path, 556-559). A named
 #      board's DB is boards/<slug>/kanban.db (560).
-# Malformed or stale input falls through to the next rule; nothing here raises. A named board whose
-# folder cannot be checked is kept (not swapped for default), so its DB reads as unknown, never a zero.
+# Malformed or stale input falls through to the next rule; nothing here raises.
+# FAIL-CLOSED DIVERGENCE, access errors only: a probe that fails for an access reason (PermissionError, or any
+# OSError other than a missing path) is UNKNOWN, not absent. Python 3.14's Path.exists() returns False for a
+# PermissionError (Python 3.9.6 raises), so the host's board_exists() would fall through to the default board
+# there and show the default board's calm zero. This plugin keeps the named board selected instead (or the
+# default board when only the current-file read failed) and marks the Kanban source unknown. Missing and
+# archived boards still follow the host exactly.
 # The root is _kanban_root(), mirroring kanban_home() (kanban_db.py:401-410). Plugin code never imports hermes_cli.
 _BOARD_SLUG_RE = re.compile(r"[a-z0-9][a-z0-9\-_]{0,63}")  # kanban_db.py:374, applied after strip+lower
 
@@ -209,49 +215,97 @@ def _board_dir_of(root: Path, slug: str) -> Path:
     return root / "kanban" / "boards" / slug
 
 
-def _board_exists(root: Path, slug: str) -> bool:
+_ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR)  # a missing path (ENOTDIR: a parent is a file); nothing else is absent
+
+
+def _probe_exists(path: Path):
+    """(state, reason): 'present', 'absent' or 'unknown' for one path.
+
+    Uses os.stat() and reads the errno on every interpreter. Path.exists() is not used: on Python 3.14 it
+    returns False for a PermissionError, which would read an unreadable board as absent. Only a missing
+    path is absent; PermissionError and any other OSError are unknown.
+    """
+    try:
+        os.stat(path)
+    except OSError as exc:
+        if exc.errno in _ABSENT_ERRNOS:
+            return "absent", ""
+        return "unknown", exc.strerror or type(exc).__name__
+    return "present", ""
+
+
+def _board_state(root: Path, slug: str):
     """Host board_exists (kanban_db.py:493-498): default always exists; a named board needs board.json."""
     if slug == "default":
-        return True
-    try:
-        return (_board_dir_of(root, slug) / "board.json").exists()
-    except OSError:
-        return True  # cannot tell: keep the named board so its DB reads as unknown, never a fallback to default's calm zero
+        return "present", ""
+    return _probe_exists(_board_dir_of(root, slug) / "board.json")
 
 
-def _board_archived(root: Path, slug: str) -> bool:
+def _board_archived(root: Path, slug: str):
     """Host read_board_metadata(...).get("archived") (kanban_db_boards.py:38-68). Missing or malformed
-    board.json keeps the host defaults (archived False); only a dict with a truthy "archived" counts."""
+    board.json keeps the host defaults (archived False); only a dict with a truthy "archived" counts.
+    An unreadable board.json is 'unknown' and is never read as not-archived. Returns (state, reason),
+    state one of 'yes', 'no', 'unknown'."""
     try:
         raw = json.loads((_board_dir_of(root, slug) / "board.json").read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(raw, dict) and bool(raw.get("archived"))
+    except OSError as exc:
+        if exc.errno in _ABSENT_ERRNOS:
+            return "no", ""
+        return "unknown", exc.strerror or type(exc).__name__
+    except ValueError:
+        return "no", ""
+    return ("yes" if isinstance(raw, dict) and bool(raw.get("archived")) else "no"), ""
 
 
-def _active_board(root: Path) -> str:
-    """Host get_current_board() (kanban_db.py:423-464) with no scoped context override."""
+def _active_board(root: Path):
+    """Host get_current_board() (kanban_db.py:423-464) with no scoped context override.
+
+    Returns (slug, unverified). unverified is "" when every probe that decided the answer was readable.
+    Otherwise it names the probe that failed. The slug returned is the one this plugin reads, and the
+    Kanban source is then reported as unknown, never as the default board's calm zero.
+    """
     env_slug = _board_slug(os.environ.get("HERMES_KANBAN_BOARD", ""))  # kanban_db.py:_existing, 427-441
-    if env_slug and _board_exists(root, env_slug) and not _board_archived(root, env_slug):  # 436-440
-        return env_slug
-    try:  # kanban_db.py:451-462: existence-only check on the current file
+    if env_slug:
+        state, reason = _board_state(root, env_slug)
+        if state == "unknown":
+            return env_slug, f"Kanban board '{env_slug}' could not be checked ({reason})"
+        if state == "present":
+            archived, reason = _board_archived(root, env_slug)  # 436-440
+            if archived == "unknown":
+                return env_slug, f"Kanban board '{env_slug}' archive status could not be read ({reason})"
+            if archived == "no":
+                return env_slug, ""
+    try:  # kanban_db.py:451-462: existence-only check on the current file (no archived check on this branch)
         current = _board_slug((root / "kanban" / "current").read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+    except OSError as exc:
+        if exc.errno not in _ABSENT_ERRNOS:
+            return "default", f"Kanban current board could not be read ({exc.strerror or type(exc).__name__})"
         current = None
-    if current and _board_exists(root, current):
-        return current
-    return "default"
+    except ValueError:
+        current = None
+    if current:
+        state, reason = _board_state(root, current)
+        if state == "present":
+            return current, ""
+        if state == "unknown":
+            return current, f"Kanban board '{current}' could not be checked ({reason})"
+    return "default", ""  # kanban_db.py:464
+
+
+def _selected_board():
+    """(board database path, unverified reason or ""): the Kanban database this request reads."""
+    pin = os.environ.get("HERMES_KANBAN_DB", "").strip()  # kanban_db.py:554-555: the pin wins with no explicit board
+    if pin:
+        return Path(pin).expanduser(), ""
+    root = _kanban_root()
+    slug, unverified = _active_board(root)
+    if slug == "default":
+        return root / "kanban.db", unverified  # kanban_db.py:558-559
+    return _board_dir_of(root, slug) / "kanban.db", unverified  # kanban_db.py:560
 
 
 def _kanban_path() -> Path:
-    pin = os.environ.get("HERMES_KANBAN_DB", "").strip()  # kanban_db.py:554-555: the pin wins with no explicit board
-    if pin:
-        return Path(pin).expanduser()
-    root = _kanban_root()
-    slug = _active_board(root)
-    if slug == "default":
-        return root / "kanban.db"  # kanban_db.py:558-559
-    return _board_dir_of(root, slug) / "kanban.db"  # kanban_db.py:560
+    return _selected_board()[0]
 
 
 def _connect_ro(db_path: Path) -> sqlite3.Connection:
@@ -313,7 +367,12 @@ def kanban_alerts(db_path=None):
     Returns (items, error). error is non-None whenever the board could not be
     read at all — an unavailable board is UNKNOWN (never zero).
     """
-    path = Path(db_path or _kanban_path())
+    if db_path is None:
+        path, unverified = _selected_board()
+        if unverified:  # the board could not be confirmed: unknown, never the default board's zero
+            return [], f"{unverified} — blocked cards are unknown"
+    else:
+        path = Path(db_path)
     try:
         present = path.is_file()
     except OSError as exc:
@@ -366,7 +425,12 @@ def kanban_alerts(db_path=None):
 
 def card_detail(task_id: str, db_path=None):
     """Read-only detail view of ONE card (the card-specific jump target)."""
-    path = Path(db_path or _kanban_path())
+    if db_path is None:
+        path, unverified = _selected_board()
+        if unverified:
+            raise sqlite3.Error(unverified)
+    else:
+        path = Path(db_path)
     if not path.is_file():
         raise sqlite3.Error("board database not present")
     db = _connect_ro(path)
