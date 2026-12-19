@@ -180,22 +180,78 @@ def _shared_root_of(home: Path) -> Path:
     return home.parent.parent if home.parent.name == "profiles" else home
 
 
+# Board selection mirrors the host's get_current_board() and kanban_db_path() for a caller with no
+# scoped --board context (this plugin never sets one). Host cites are to hermes_cli/kanban_db.py
+# (and kanban_db_boards.py where marked). Rules, in host order:
+#   1. HERMES_KANBAN_DB pins the file: _board_path, kanban_db.py:554-555.
+#   2. HERMES_KANBAN_BOARD, normalized (_normalize_board_slug, 377-388); it is used only if the board
+#      exists (board.json, not a bare DB file: _dir_holds_board, kanban_db_boards.py:19-27, and
+#      board_exists, 493-498) and is not archived (_existing, 439-440). "default" is a normal
+#      candidate here, so an explicit default wins over the current file (get_current_board 427-449).
+#   3. <root>/kanban/current, normalized, used only if its board exists (current-file branch,
+#      451-462). The host applies NO archived check on this branch. remove_board clears the file when
+#      it archives the active board (kanban_db_boards.py:178-179), so an archived current file is stale.
+#   4. Otherwise "default" (464), whose DB is <root>/kanban.db (kanban_db_path, 556-559). A named
+#      board's DB is boards/<slug>/kanban.db (560).
+# Malformed or stale input falls through to the next rule; nothing here raises. A named board whose
+# folder cannot be checked is kept (not swapped for default), so its DB reads as unknown, never a zero.
+# The root is _kanban_root(), mirroring kanban_home() (kanban_db.py:401-410). Plugin code never imports hermes_cli.
+_BOARD_SLUG_RE = re.compile(r"[a-z0-9][a-z0-9\-_]{0,63}")  # kanban_db.py:374, applied after strip+lower
+
+
+def _board_slug(raw):
+    """Host _normalize_board_slug (kanban_db.py:377-388): strip, lowercase, validate. None if empty/invalid."""
+    s = str(raw or "").strip().lower()
+    return s if _BOARD_SLUG_RE.fullmatch(s) else None
+
+
+def _board_dir_of(root: Path, slug: str) -> Path:
+    return root / "kanban" / "boards" / slug
+
+
+def _board_exists(root: Path, slug: str) -> bool:
+    """Host board_exists (kanban_db.py:493-498): default always exists; a named board needs board.json."""
+    if slug == "default":
+        return True
+    try:
+        return (_board_dir_of(root, slug) / "board.json").exists()
+    except OSError:
+        return True  # cannot tell: keep the named board so its DB reads as unknown, never a fallback to default's calm zero
+
+
+def _board_archived(root: Path, slug: str) -> bool:
+    """Host read_board_metadata(...).get("archived") (kanban_db_boards.py:38-68). Missing or malformed
+    board.json keeps the host defaults (archived False); only a dict with a truthy "archived" counts."""
+    try:
+        raw = json.loads((_board_dir_of(root, slug) / "board.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(raw, dict) and bool(raw.get("archived"))
+
+
+def _active_board(root: Path) -> str:
+    """Host get_current_board() (kanban_db.py:423-464) with no scoped context override."""
+    env_slug = _board_slug(os.environ.get("HERMES_KANBAN_BOARD", ""))  # kanban_db.py:_existing, 427-441
+    if env_slug and _board_exists(root, env_slug) and not _board_archived(root, env_slug):  # 436-440
+        return env_slug
+    try:  # kanban_db.py:451-462: existence-only check on the current file
+        current = _board_slug((root / "kanban" / "current").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        current = None
+    if current and _board_exists(root, current):
+        return current
+    return "default"
+
+
 def _kanban_path() -> Path:
-    pin = os.environ.get("HERMES_KANBAN_DB", "").strip()
+    pin = os.environ.get("HERMES_KANBAN_DB", "").strip()  # kanban_db.py:554-555: the pin wins with no explicit board
     if pin:
         return Path(pin).expanduser()
     root = _kanban_root()
-    current = ""
-    try:
-        current = (root / "kanban" / "current").read_text(encoding="utf-8-sig").strip()
-    except OSError:
-        pass
-    for slug in (os.environ.get("HERMES_KANBAN_BOARD", "").strip(), current):
-        if slug and slug != "default" and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", slug):
-            candidate = root / "kanban" / "boards" / slug / "kanban.db"
-            if candidate.is_file():
-                return candidate
-    return root / "kanban.db"
+    slug = _active_board(root)
+    if slug == "default":
+        return root / "kanban.db"  # kanban_db.py:558-559
+    return _board_dir_of(root, slug) / "kanban.db"  # kanban_db.py:560
 
 
 def _connect_ro(db_path: Path) -> sqlite3.Connection:
@@ -258,7 +314,11 @@ def kanban_alerts(db_path=None):
     read at all — an unavailable board is UNKNOWN (never zero).
     """
     path = Path(db_path or _kanban_path())
-    if not path.is_file():
+    try:
+        present = path.is_file()
+    except OSError as exc:
+        return [], f"Kanban board database could not be checked ({exc}) — blocked cards are unknown"
+    if not present:
         return [], "Kanban board database is not present — blocked cards are unknown"
     out = []
     try:

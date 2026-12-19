@@ -7,10 +7,13 @@ against a Hermes home tree built in a throwaway folder. All data is invented sam
 Two host modes:
   * stand-in (default, no Hermes install needed): a ``hermes_constants`` stand-in that models the
     host's two rules: the request-scoped profile binding (``get_hermes_home``) and the process root
-    (``get_default_hermes_root``, read from the process HERMES_HOME).
+    (``get_default_hermes_root``, read from the process HERMES_HOME). Board selection is checked against
+    answers recorded from the real host (BOARD_CASES below).
   * real host: pass a hermes-agent checkout as the 2nd argument (or set HERMES_AGENT_SRC). The REAL
-    ``hermes_constants`` is imported, and when its dependencies load, the real
-    ``hermes_cli.kanban_db.kanban_home`` is cross-checked. This is the evidence against the host.
+    ``hermes_constants`` is imported. When ``hermes_cli.kanban_db`` also imports (its own dependencies
+    must be installed, so run it with that checkout's venv Python), the real ``kanban_home()``,
+    ``get_current_board()`` and ``kanban_db_path()`` are compared live with the plugin. If that module
+    does not import, a note says so and only the recorded answers are checked.
 
 The Kanban board is SHARED BY DESIGN. hermes-agent ``hermes_cli/kanban_db.py:401-410``
 (``kanban_home()``): ``HERMES_KANBAN_HOME`` else ``get_default_hermes_root()``. It must never resolve
@@ -19,19 +22,25 @@ the dispatcher/worker handoff. Two cases follow, and both are checked here:
   * a process launched AS a named profile (HERMES_HOME=<root>/profiles/<name>) still finds the board
     at <root>/kanban.db;
   * a request served for a secondary profile (?profile=) does not move the board.
+Which named board is active follows the host's get_current_board() (kanban_db.py:423-464); BOARD_CASES
+pins that rule, and the false-zero check shows a wrong board selection would otherwise read as a calm 0.
 
 Usage:  profile_home_check.py <plugin_dir> [hermes_agent_src]
 Only throwaway folders created by this run are touched; they are removed on success and on failure.
 """
+import contextlib
 import importlib.util
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import types
 from pathlib import Path
+
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin tree (load() executes plugin_api.py)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -86,12 +95,9 @@ def stand_in_host():
 
 
 def real_host(src):
-    """The real hermes_constants module from a hermes-agent checkout.
-
-    The shared root is compared with the host's ``get_default_hermes_root()``. ``kanban_home()``
-    (hermes_cli/kanban_db.py:401-410) returns exactly that when HERMES_KANBAN_HOME is unset. The plugin
-    ships no private ``hermes_cli`` imports; the direct ``kanban_home()`` comparison is run separately.
-    """
+    """The real hermes_constants module from a hermes-agent checkout, plus the real hermes_cli.kanban_db
+    when it imports (returns None for it otherwise). kanban_db.py: kanban_home() 401-410,
+    get_current_board() 423-464, kanban_db_path() 563."""
     src_path = Path(src).resolve()
     sys.path.insert(0, str(src_path))
     import hermes_constants as real  # noqa: E402
@@ -105,7 +111,14 @@ def real_host(src):
     def unbind(token):
         real.reset_hermes_home_override(token)
 
-    return bind, unbind, real.get_default_hermes_root
+    try:
+        import hermes_cli.kanban_db as kb  # noqa: E402
+    except Exception as exc:  # the host's own dependencies may be missing (for example ruamel.yaml)
+        note(f"hermes_cli.kanban_db did not import ({type(exc).__name__}: {exc}); live board checks skipped")
+        return bind, unbind, None
+    if not Path(kb.__file__).resolve().is_relative_to(src_path):
+        raise SystemExit(f"hermes_cli.kanban_db imported from {kb.__file__}, not from {src_path}")
+    return bind, unbind, kb
 
 
 def badge_view(envelope, plugin_dir):
@@ -122,6 +135,197 @@ def badge_view(envelope, plugin_dir):
     return json.loads(proc.stdout)
 
 
+# --- board layouts for the selection cases (invented boards, real on-disk shape) -------------------
+
+def make_db(path):
+    """A valid, empty board database (the host schema, no cards)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.executescript(sample.KANBAN_DDL)
+    con.commit()
+    con.close()
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, bytes):
+        path.write_bytes(data)
+    else:
+        path.write_text(data, encoding="utf-8")
+
+
+def board(slug, meta="valid", db=True):
+    """A named board under <root>/kanban/boards/<slug>/. meta: 'valid' (board.json, not archived),
+    'archived' (tombstone board.json), None (no board.json: a bare DB stub), or raw board.json text."""
+    def step(root):
+        d = root / "kanban" / "boards" / slug
+        if meta == "valid":
+            write(d / "board.json", json.dumps({"slug": slug, "archived": False}))
+        elif meta == "archived":
+            write(d / "board.json", json.dumps({"slug": slug, "archived": True}))
+        elif meta is not None:
+            write(d / "board.json", meta)
+        if db:
+            make_db(d / "kanban.db")
+    return step
+
+
+def current(data):
+    """<root>/kanban/current (the file `boards switch` writes). bytes allowed for BOM cases."""
+    def step(root):
+        write(root / "kanban" / "current", data)
+    return step
+
+
+def default_db(root):
+    make_db(root / "kanban.db")
+
+
+def default_meta_archived(root):
+    write(root / "kanban" / "boards" / "default" / "board.json", json.dumps({"archived": True}))
+
+
+def layout(*steps):
+    def build(root):
+        for step in steps:
+            step(root)
+    return build
+
+
+# Recorded answers of the REAL host: hermes_cli/kanban_db.py get_current_board() and kanban_db_path(),
+# hermes-agent commit a4c1df0fc3, probed 2026-12-19 on the same layouts. Columns: key, title, build,
+# HERMES_KANBAN_BOARD value (None = unset), host slug, host DB path relative to the root.
+BOARD_CASES = [
+    ("a", "false-zero repro: env=default beats a current file naming ops",
+     layout(default_db, board("ops"), current("ops\n")), "default", "default", "kanban.db"),
+    ("b", "uppercase OPS env, no current file",
+     layout(board("ops")), "OPS", "ops", "kanban/boards/ops/kanban.db"),
+    ("c", "archived named board via env falls through to default",
+     layout(board("ops", "archived")), "ops", "default", "kanban.db"),
+    ("d", "archived named board via current file (host returns it; no archived check on this branch)",
+     layout(board("ops", "archived"), current("ops\n")), None, "ops", "kanban/boards/ops/kanban.db"),
+    ("e", "valid lowercase named board via env still selects",
+     layout(board("ops")), "ops", "ops", "kanban/boards/ops/kanban.db"),
+    ("f", "stale current file (board missing) falls to default",
+     layout(current("ghost\n")), None, "default", "kanban.db"),
+    ("g", "bare DB stub without board.json is not a board (env falls through)",
+     layout(board("ops", None)), "ops", "default", "kanban.db"),
+    ("h", "invalid env slug falls through to a valid current file",
+     layout(board("ops"), current("ops\n")), "bad/slug!", "ops", "kanban/boards/ops/kanban.db"),
+    ("i", "malformed board.json still counts as a board (host keeps defaults)",
+     layout(board("ops", "{not json")), "ops", "ops", "kanban/boards/ops/kanban.db"),
+    ("j", "current file with UTF-8 BOM, uppercase slug and newline",
+     layout(board("ops"), current("\ufeffOPS\n".encode("utf-8"))), None, "ops", "kanban/boards/ops/kanban.db"),
+    ("k", "archived env board falls through to a valid current file",
+     layout(board("ops", "archived"), board("b2"), current("b2\n")), "ops", "b2", "kanban/boards/b2/kanban.db"),
+    ("l", "padded mixed-case env slug normalizes",
+     layout(board("ops")), "  Ops  ", "ops", "kanban/boards/ops/kanban.db"),
+    ("m", "empty env value: current file decides",
+     layout(board("ops"), current("ops\n")), "", "ops", "kanban/boards/ops/kanban.db"),
+    ("n", "archived default board.json: env=default falls through to a valid current file",
+     layout(default_meta_archived, board("ops"), current("ops\n")), "default", "ops", "kanban/boards/ops/kanban.db"),
+    ("o", "env names a valid board and current names default: env wins",
+     layout(board("ops"), current("default\n")), "ops", "ops", "kanban/boards/ops/kanban.db"),
+    ("p", "current file DEFAULT (uppercase) with no env resolves to default",
+     layout(current("DEFAULT\n")), None, "default", "kanban.db"),
+]
+
+
+@contextlib.contextmanager
+def board_env(home, board_value):
+    """Process env for one board case: pins removed, HERMES_HOME set to the throwaway home."""
+    saved = {k: os.environ.get(k) for k in PINS + ("HERMES_HOME",)}
+    try:
+        for k in PINS:
+            os.environ.pop(k, None)
+        os.environ["HERMES_HOME"] = str(home)
+        if board_value is not None:
+            os.environ["HERMES_KANBAN_BOARD"] = board_value
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def same_path(a, b):
+    return os.path.realpath(str(a)) == os.path.realpath(str(b))
+
+
+def board_cases(plugin_dir, api, host, owned):
+    print("  board selection (plugin vs the recorded host answers"
+          + (" and the live host" if host is not None else "") + "):")
+    for key, title, build, value, slug, rel in BOARD_CASES:
+        root = owned / f"board-{key}" / ".hermes"
+        root.mkdir(parents=True)
+        build(root)
+        with board_env(root, value):
+            got = api._kanban_path()
+            check(f"board {key}: {title} -> {rel}", same_path(got, root / rel))
+            if host is not None:
+                check(f"board {key}: host get_current_board() is {slug}", host.get_current_board() == slug)
+                check(f"board {key}: plugin path == host kanban_db_path()",
+                      same_path(got, host.kanban_db_path()))
+
+
+def false_zero_check(plugin_dir, bind, unbind, host, owned):
+    """Case (a) end to end: a blocked card on the default board must surface when the environment names
+    default and a current file names an empty ops board. The old selection read ops and showed 0."""
+    root = owned / "false-zero" / ".hermes"
+    as_profile = root / "profiles" / "worker"
+    served = root / "profiles" / "B"
+    root.mkdir(parents=True)
+    sample.build_kanban(root / "kanban.db")  # default board: one blocked needs_input card
+    board("ops")(root)
+    current("ops\n")(root)
+    sample.build_cron(served / "cron")  # B's cron history: healthy, readable
+    with board_env(as_profile, "default"):
+        if host is not None:
+            check("false zero: host get_current_board() is default under the same environment",
+                  host.get_current_board() == "default")
+        token = bind(served)
+        try:
+            api = load(plugin_dir)
+            envelope = api.get_alerts()
+            items, sources, _ = api.collect_alerts()
+            view = badge_view(envelope, plugin_dir)
+        finally:
+            unbind(token)
+    check("false zero: envelope count 1 with the blocked card (never a calm 0)",
+          envelope["count"] == 1 and [i["key"] for i in envelope["items"]] == ["kanban:t_sample01"])
+    check("false zero: sources kanban and cron both read ok",
+          sources["kanban"]["status"] == "ok" and sources["cron"]["status"] == "ok")
+    check("false zero: badge label '1' in alert colour, heading 'Alerts (1)'",
+          bool(view) and view["label"] == "1" and view["alert"] is True and view["heading"] == "Alerts (1)")
+
+
+def unreadable_board_check(plugin_dir, owned):
+    """An unreadable named board must read as unknown: it is not swapped for the default board's calm zero.
+    The default board here is clean; the named board holds a blocked card it cannot be read to show."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        note("unreadable board check skipped: running as root (file permissions do not apply)")
+        return
+    root = owned / "unreadable" / ".hermes"
+    make_db(root / "kanban.db")                                            # default: clean
+    board("ops", "valid", db=False)(root)
+    sample.build_kanban(root / "kanban" / "boards" / "ops" / "kanban.db")  # ops: one blocked card
+    current("ops\n")(root)
+    ops_dir = root / "kanban" / "boards" / "ops"
+    with board_env(root, None):
+        api = load(plugin_dir)
+        os.chmod(ops_dir, 0)  # the board folder can no longer be read
+        try:
+            chosen = api._kanban_path()
+            items, sources, _ = api.collect_alerts()
+        finally:
+            os.chmod(ops_dir, 0o755)
+    check("unreadable board: stays selected, not swapped for default", same_path(chosen, ops_dir / "kanban.db"))
+    check("unreadable board: kanban source reads error, never ok with zero",
+          sources["kanban"]["status"] == "error" and items == [])
+
+
 def main():
     plugin_dir = Path(sys.argv[1])
     src = (sys.argv[2] if len(sys.argv) > 2 else os.environ.get("HERMES_AGENT_SRC", "")).strip()
@@ -136,10 +340,10 @@ def main():
         served = root / "profiles" / "B"            # a secondary profile served by the same host
         os.environ["HERMES_HOME"] = str(launch)     # set before any host import
         if src:
-            bind, unbind, host_kanban_home = real_host(src)
+            bind, unbind, host = real_host(src)
             print(f"  host: real hermes-agent at {Path(src).resolve()}")
         else:
-            bind, unbind, host_kanban_home = stand_in_host()
+            bind, unbind, host = stand_in_host()
             print("  host: stand-in model of the host rules (no hermes-agent checkout given)")
         host_module = sys.modules["hermes_constants"]
 
@@ -190,10 +394,18 @@ def main():
         del os.environ["HERMES_KANBAN_HOME"]
         (root / "kanban" / "boards" / "ops").mkdir(parents=True)
         (root / "kanban" / "boards" / "ops" / "kanban.db").write_bytes(b"")
+        (root / "kanban" / "boards" / "ops" / "board.json").write_text('{"slug": "ops", "archived": false}')
         os.environ["HERMES_KANBAN_BOARD"] = "ops"
         check("HERMES_KANBAN_BOARD slug still selects its board under the shared root",
               api._kanban_path() == root / "kanban" / "boards" / "ops" / "kanban.db")
         del os.environ["HERMES_KANBAN_BOARD"]
+
+        # 5b. Board selection parity with the host's get_current_board() and kanban_db_path().
+        board_cases(plugin_dir, api, host, owned)
+
+        # 5c. The false-zero reproduction, end to end: envelope, badge and heading.
+        false_zero_check(plugin_dir, bind, unbind, host, owned)
+        unreadable_board_check(plugin_dir, owned)
 
         # 6. Hosted secondary profile. The process is launched AS a named profile and serves B.
         #    The blocked needs_input card on the shared board must surface, and B's cron and state must
@@ -207,11 +419,12 @@ def main():
             path = api._kanban_path()
             check("launched as profile + hosted B: board resolves to the shared root",
                   path == root / "kanban.db")
-            if host_kanban_home is not None:
-                check("real host: board root matches the host's shared root (get_default_hermes_root)",
-                      Path(path).parent == Path(host_kanban_home()).expanduser())
+            if host is not None:
+                check("real host: board root matches the host's kanban_home()",
+                      Path(path).parent == Path(host.kanban_home()).expanduser())
             else:
-                note("shared-root cross-check needs a real host (run with a hermes-agent checkout)")
+                note("shared-root cross-check against kanban_home() needs a real host "
+                     "(run with a hermes-agent checkout whose hermes_cli.kanban_db imports)")
             envelope = api.get_alerts()
             items, sources, _ = api.collect_alerts()
             check("collect_alerts: the blocked needs_input card surfaces (envelope count 1)",

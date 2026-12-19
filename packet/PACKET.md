@@ -57,7 +57,7 @@ python3 packet/fixtures/render_shots.py --python <python with fastapi and uvicor
 
 Tested:
 - The backend under the same loading path the Hermes plugin host uses, serving sample data over HTTP.
-- Profile homes (`packet/fixtures/profile_home_check.py`): cron and state follow the served profile. The Kanban board stays on the shared root, even when the process is launched as a named profile or a secondary profile is served. Pass a hermes-agent checkout as its second argument to run the check against the real `hermes_constants` and `kanban_home()`.
+- Profile homes and Kanban board selection (`packet/fixtures/profile_home_check.py`): cron and state follow the served profile. The Kanban board stays on the shared root, even when the process is launched as a named profile or a secondary profile is served. Which named board is active follows the host's `get_current_board()` rules, checked on 16 layouts recorded from the host at hermes-agent commit `a4c1df0fc3`, including the false-zero reproduction (a blocked card on the default board still reads as 1, never 0). Pass a hermes-agent checkout as its second argument to run the check against the real `hermes_constants`, and against the real `kanban_home()`, `get_current_board()` and `kanban_db_path()` when that checkout's `hermes_cli.kanban_db` imports; otherwise the run prints a note and checks only the recorded answers.
 - The desktop's real parsing, badge and heading functions, evaluated on each answer.
 - Park, un-park, ignore and un-ignore round trips, which write only the plugin's own state file.
 
@@ -66,3 +66,4 @@ Not tested by these scripts:
 - `hermes plugins enable hermes-alert-panel`. The README gives it as the enable step; this test did not run it.
 - The "Open in chat" pre-fill against a live Desktop host.
 - Compatibility of the direct reads of the Kanban and cron stores with future Hermes storage changes.
+- Board selection under hermes-agent releases other than the recorded commit `a4c1df0fc3`. The stand-in check uses the answers recorded at that commit; the real-host run checks whichever checkout you pass.
