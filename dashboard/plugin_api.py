@@ -42,13 +42,38 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-# Hermes home: the HERMES_HOME setting when present, else ~/.hermes.
-HOME = Path(os.environ.get("HERMES_HOME", "").strip() or str(Path.home() / ".hermes")).expanduser()
-CRON_DB = HOME / "cron/executions.db"
-CRON_JOBS = HOME / "cron/jobs.json"
+def _launch_home() -> Path:
+    """The launch HERMES_HOME setting when present, else ~/.hermes. Shared root: the kanban board lives here."""
+    return Path(os.environ.get("HERMES_HOME", "").strip() or str(Path.home() / ".hermes")).expanduser()
 
-# Plugin-owned Park/Ignore shelf. Nothing else is ever written.
-STATE_DIR = HOME / "plugin-data/hermes-alert-panel"
+
+def _profile_home() -> Path:
+    """Hermes home of the request being served, resolved at call time.
+
+    The dashboard host binds a request's ``?profile=`` home (``hermes_constants.get_hermes_home``), so cron
+    and the plugin's state follow the profile the user is looking at. Without that host API (standalone
+    fixtures) this is the launch home, so the HERMES_HOME environment override still applies.
+    """
+    try:
+        from hermes_constants import get_hermes_home
+    except ImportError:
+        return _launch_home()
+    return Path(get_hermes_home()).expanduser()
+
+
+def _cron_db() -> Path:
+    return _profile_home() / "cron/executions.db"
+
+
+def _cron_jobs() -> Path:
+    return _profile_home() / "cron/jobs.json"
+
+
+def _state_dir() -> Path:
+    """Plugin-owned Park/Ignore shelf of the served profile. Nothing else is ever written."""
+    return _profile_home() / "plugin-data/hermes-alert-panel"
+
+
 STATE_SCHEMA = 1
 
 # A resurface remains visible in this process until its invalidation is saved.
@@ -135,7 +160,7 @@ def _kanban_path() -> Path:
     pin = os.environ.get("HERMES_KANBAN_DB", "").strip()
     if pin:
         return Path(pin).expanduser()
-    root = Path(os.environ.get("HERMES_KANBAN_HOME") or HOME).expanduser()
+    root = Path(os.environ.get("HERMES_KANBAN_HOME") or _launch_home()).expanduser()
     current = ""
     try:
         current = (root / "kanban" / "current").read_text(encoding="utf-8-sig").strip()
@@ -312,7 +337,7 @@ def card_detail(task_id: str, db_path=None):
 # ── cron incidents (grouped by job) ─────────────────────────────────────────
 def _job_meta(jobs_path=None):
     """(job_id metadata, valid): validity distinguishes proven absence from read failure."""
-    path = Path(jobs_path or CRON_JOBS)
+    path = Path(jobs_path or _cron_jobs())
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
@@ -374,7 +399,7 @@ def cron_alerts(db_path=None, jobs_path=None):
     Returns (items, error). A missing/unreadable incidents DB is UNKNOWN
     (source status 'error' -> badge degraded), never a silent calm zero.
     """
-    path = Path(db_path or CRON_DB)
+    path = Path(db_path or _cron_db())
     if not path.is_file():
         return [], "Job incidents database is not present — failed jobs are unknown"
     meta, metadata_valid = _job_meta(jobs_path)
@@ -476,7 +501,7 @@ def incident_detail(job_id: str, db_path=None, jobs_path=None):
     job_id = str(job_id)
     meta, metadata_valid = _job_meta(jobs_path)
     info = meta.get(job_id)
-    path = Path(db_path or CRON_DB)
+    path = Path(db_path or _cron_db())
     result = {
         "found": True,
         "job_id": job_id,
@@ -538,7 +563,7 @@ def _state_path(state_path=None) -> Path:
     if state_path:
         return Path(state_path)
     override = os.environ.get("HERMES_ALERT_PANEL_STATE_DIR", "").strip()
-    return (Path(override).expanduser() if override else STATE_DIR) / "state.json"
+    return (Path(override).expanduser() if override else _state_dir()) / "state.json"
 
 
 def _empty_state():

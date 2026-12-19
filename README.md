@@ -53,8 +53,9 @@ data it could not read.
 
 ## Requirements
 
-- Hermes Desktop with plugin support
-- Hermes’ native Kanban board and native cron scheduler (read-only)
+- Hermes Desktop with plugin support, Hermes **1.0.6 or newer** (`requires_hermes: ">=1.0.6"`). Older Hermes builds may not bind a request's profile home for plugin routes, so cron and state data would be read from the launch profile.
+- **Linux or macOS only.** The Park/Ignore state file is guarded by a POSIX file lock (`fcntl`), which Windows does not provide. The catalog entry and `plugin.yaml` list `linux` and `macos` as the supported platforms.
+- Hermes’ native Kanban board and native cron scheduler (read-only). The board is shared across profiles; cron and the Park/Ignore state follow the profile you are viewing.
 - The Python environment Hermes already provides (FastAPI)
 
 No accounts, API keys, or network services are needed.
