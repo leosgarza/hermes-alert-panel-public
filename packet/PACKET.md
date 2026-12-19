@@ -1,0 +1,67 @@
+# Alert Panel — release packet
+
+This packet describes the shipped contents of the Alert Panel plugin and how to check them.
+
+## Layout
+
+The repository root is the plugin folder. Copy the root into a Hermes home as `plugins/hermes-alert-panel/`.
+
+| Path | What it is |
+|---|---|
+| `plugin.yaml` | Plugin manifest: name, description, MIT license, author. |
+| `__init__.py` | Package entry. `register()` is a no-op so the host's capability probe can import the package. |
+| `dashboard/plugin_api.py` | Backend. Reads the Kanban board and the cron job records without writing to them, aggregates the alarms, and writes only plugin-owned state files: the Park/Ignore state file, a lock file beside it, and short-lived temporary files used for atomic saves. |
+| `dashboard/manifest.json` | Dashboard API metadata (the tab is hidden). |
+| `desktop/plugin.js` | Desktop UI: the status-bar badge, the Alerts panel, and the read-only card and job pages. |
+| `packet/README.md` | User-facing description, install steps, and test summary. |
+| `packet/LICENSE` | MIT license text. |
+| `packet/PACKET.md` | This file. |
+| `packet/fixtures/` | Test scripts. They build a throwaway Hermes home with invented sample data and run the plugin against it. |
+| `packet/install-test.log` | Output of the last run of `run_install_test.py`. |
+| `packet/shots/` | Six sample screenshots (badge and page in alert, unknown and clear states), `states.json` (the answers they were drawn from), and `capture.log`. |
+
+## Unknown is never zero
+
+The backend always reports two sources: `kanban` and `cron`. The desktop accepts an answer only when both are present, the envelope is internally consistent, and the state matches the per-source statuses. Anything else is treated as unknown, shown as `?`, and the page heading reads "status unknown".
+
+- Healthy zero: both sources readable and nothing urgent. Badge `0`, heading `Alerts (0)`.
+- Degraded with a known count: one or more sources failed. Badge `N!`, heading `Alerts — status incomplete · N known urgent`. The page never shows a clean `(0)` while data is incomplete.
+- Degraded with zero known: badge `?`, heading `Alerts — status incomplete`.
+- Missing source key, unreadable answer, or failed request: badge `?`, heading `Alerts — status unknown`.
+
+## Verify
+
+One command runs the fresh-home install test. Use a Python that has `fastapi` and `uvicorn` installed:
+
+```
+python3 packet/fixtures/run_install_test.py --python <python with fastapi and uvicorn>
+```
+
+It exits 0 and prints `RESULT: 48/48 checks passed` when every check passes. The test uses invented sample data only and never reads a real Hermes home. Each run creates its own uniquely named folder under `TMPDIR`, removes only that folder (on success or failure), and leaves any pre-existing folders alone, so runs may be repeated or run at the same time.
+
+The validator checks the manifest, the capability probe, the security scan, and the SDK surface:
+
+```
+hermes plugins validate <path-to-the-plugin-folder>
+```
+
+It should end with `Validation passed.` and show no warning lines.
+
+To regenerate the screenshots (needs headless Google Chrome and a folder with `react@19.3.1`, `react-dom@19.3.1` and `esbuild@0.28.2` in `node_modules/`):
+
+```
+python3 packet/fixtures/render_shots.py --python <python with fastapi and uvicorn> --render-tools <that folder>
+```
+
+## What is and is not tested
+
+Tested:
+- The backend under the same loading path the Hermes plugin host uses, serving sample data over HTTP.
+- The desktop's real parsing, badge and heading functions, evaluated on each answer.
+- Park, un-park, ignore and un-ignore round trips, which write only the plugin's own state file.
+
+Not tested by these scripts:
+- A full Hermes Desktop installation. The screenshots use a stand-in for the Desktop SDK, so their styling is approximate.
+- `hermes plugins enable hermes-alert-panel`. The README gives it as the enable step; this test did not run it.
+- The "Open in chat" pre-fill against a live Desktop host.
+- Compatibility of the direct reads of the Kanban and cron stores with future Hermes storage changes.

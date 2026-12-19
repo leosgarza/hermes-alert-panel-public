@@ -1,0 +1,84 @@
+{
+  "alert": {
+    "count": 1,
+    "generated_at": 1797651507.225034,
+    "ignored": [],
+    "items": [
+      {
+        "fingerprint": "kanban:needs_input:62003b7dd8ea16c9",
+        "first_seen": "2026-12-15T22:26:40+00:00",
+        "icon": "\u2691",
+        "id": "t_sample01",
+        "jump": "/alert-panel?task=t_sample01",
+        "key": "kanban:t_sample01",
+        "kind": "needs_input",
+        "last_seen": "2026-12-15T22:26:40+00:00",
+        "machine_detail": [
+          "Kanban card id: t_sample01",
+          "Block kind: needs_input",
+          "Blocked on: Which headline should the sample report use?",
+          "Reason from: block_reason"
+        ],
+        "occurrences": 1,
+        "reason": "Waiting on your input \u2014 Which headline should the sample report use?",
+        "reason_source": "block_reason",
+        "title": "Sample: draft the weekly summary",
+        "type": "kanban"
+      }
+    ],
+    "parked": [],
+    "sources": {
+      "cron": {
+        "error": null,
+        "status": "ok"
+      },
+      "kanban": {
+        "error": null,
+        "status": "ok"
+      }
+    },
+    "state": "ok",
+    "state_error": null,
+    "state_notice": []
+  },
+  "clear": {
+    "count": 0,
+    "generated_at": 1797651507.2275798,
+    "ignored": [],
+    "items": [],
+    "parked": [],
+    "sources": {
+      "cron": {
+        "error": null,
+        "status": "ok"
+      },
+      "kanban": {
+        "error": null,
+        "status": "ok"
+      }
+    },
+    "state": "ok",
+    "state_error": null,
+    "state_notice": []
+  },
+  "unknown": {
+    "count": 0,
+    "generated_at": 1797651507.2286,
+    "ignored": [],
+    "items": [],
+    "parked": [],
+    "sources": {
+      "cron": {
+        "error": "Job incidents database is not present \u2014 failed jobs are unknown",
+        "status": "error"
+      },
+      "kanban": {
+        "error": null,
+        "status": "ok"
+      }
+    },
+    "state": "degraded",
+    "state_error": null,
+    "state_notice": []
+  }
+}

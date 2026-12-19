@@ -1,0 +1,12 @@
+{
+  "name": "hermes-alert-panel",
+  "label": "Alert Panel",
+  "description": "Actionable urgent-item aggregation API with a plugin-owned park/ignore shelf",
+  "version": "0.7.0",
+  "api": "plugin_api.py",
+  "tab": {
+    "path": "/alert-panel",
+    "position": "end",
+    "hidden": true
+  }
+}

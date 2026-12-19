@@ -1,0 +1,11 @@
+states captured from the sample-home API (serving dashboard/plugin_api.py of the plugin folder):
+  alert    count=1 state=ok sources={'kanban': 'ok', 'cron': 'ok'}
+  clear    count=0 state=ok sources={'kanban': 'ok', 'cron': 'ok'}
+  unknown  count=0 state=degraded sources={'kanban': 'ok', 'cron': 'error'}
+harness bundle built with esbuild (742754 bytes), react/react-dom from render-tools
+capture badge-alert.png  420x80  chrome_rc=0  bytes=1322  OK
+capture badge-unknown.png  420x80  chrome_rc=0  bytes=1438  OK
+capture badge-clear.png  420x80  chrome_rc=0  bytes=1470  OK
+capture page-alert.png  900x640  chrome_rc=0  bytes=18770  OK
+capture page-unknown.png  900x640  chrome_rc=0  bytes=14121  OK
+capture page-clear.png  900x420  chrome_rc=0  bytes=6776  OK

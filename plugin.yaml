@@ -1,0 +1,12 @@
+name: hermes-alert-panel
+label: Alert Panel
+version: 0.7.0
+description: Actionable alert badge and panel — open an alarm in a new chat, park it (with optional reminder), ignore it, or jump to the real page; parked/ignored state is stored only in the plugin's own file, and unavailable data shows as unknown, never an alert.
+author: Leo Garza
+license: MIT
+manifest_version: 2
+api_version: 1
+tags:
+  - desktop
+  - alerts
+  - statusbar

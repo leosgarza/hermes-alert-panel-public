@@ -1,0 +1,113 @@
+Alert Panel -- fresh-home install test (invented sample data only)
+runtime: python 3.11.15 fastapi 0.133.1 uvicorn 0.41.0; node v26.10.0
+environment pins removed: HERMES_KANBAN_DB, HERMES_KANBAN_BOARD, HERMES_KANBAN_HOME (not passed); HERMES_HOME=<throwaway home>
+plugin source digest before: ab9c1be335522c18
+sample home ready: home (kanban.db: 3 cards; cron: 2 invented jobs, 0 open incidents)
+installed plugin files (5): __init__.py, dashboard/manifest.json, dashboard/plugin_api.py, desktop/plugin.js, plugin.yaml
+dashboard API serving on 127.0.0.1:58054 (ephemeral)
+
+S1 base: one blocked needs_input card, cron healthy
+GET /alerts [S1] -> HTTP 200
+  {"count": 1, "ignored": 0, "items": ["kanban:t_sample01 (kanban) Sample: draft the weekly summary"], "parked": 0, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts (1)", "label": "1", "parked": 0, "title": "1 urgent alert(s)"}
+  [PASS] HTTP 200
+  [PASS] count is 1
+  [PASS] only item is the blocked card
+  [PASS] item kind is needs_input
+  [PASS] both sources ok, state ok
+  [PASS] badge label '1', alert colour
+  [PASS] plugin.js accepts the envelope
+  [PASS] heading 'Alerts (1)'
+
+S2 cron source: open incident for an invented job
+GET /alerts [S2] -> HTTP 200
+  {"count": 2, "ignored": 0, "items": ["cron:job_sample_digest (cron) Failed once \u2014 since Dec 16", "kanban:t_sample01 (kanban) Sample: draft the weekly summary"], "parked": 0, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts (2)", "label": "2", "parked": 0, "title": "2 urgent alert(s)"}
+  [PASS] count is 2 (card + cron incident)
+  [PASS] item types are kanban and cron
+  [PASS] cron row jumps to the incident page
+  [PASS] badge label '2'
+GET /alerts [S2 after close] -> HTTP 200
+  {"count": 1, "ignored": 0, "items": ["kanban:t_sample01 (kanban) Sample: draft the weekly summary"], "parked": 0, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts (1)", "label": "1", "parked": 0, "title": "1 urgent alert(s)"}
+  [PASS] count back to 1 after the incident is closed
+
+S3 park / ignore round trips on the blocked card
+  [PASS] POST /state/park -> 200 -- HTTP 200
+GET /alerts [S3 parked] -> HTTP 200
+  {"count": 0, "ignored": 0, "items": [], "parked": 1, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": false, "envelope_valid": true, "heading": "Alerts (0) \u00b7 1 parked", "label": "0", "parked": 1, "title": "No urgent alerts (all sources readable) \u00b7 1 parked (not counted)"}
+  [PASS] parked: count 0, parked list has the card
+  [PASS] parked badge is '0' (not alarming), note shows parked
+  [PASS] POST /state/unpark -> 200 -- HTTP 200
+GET /alerts [S3 unparked] -> HTTP 200
+  {"count": 1, "ignored": 0, "items": ["kanban:t_sample01 (kanban) Sample: draft the weekly summary"], "parked": 0, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts (1)", "label": "1", "parked": 0, "title": "1 urgent alert(s)"}
+  [PASS] unparked: count back to 1
+  [PASS] POST /state/ignore -> 200 -- HTTP 200
+GET /alerts [S3 ignored] -> HTTP 200
+  {"count": 0, "ignored": 1, "items": [], "parked": 0, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": false, "envelope_valid": true, "heading": "Alerts (0)", "label": "0", "parked": 0, "title": "No urgent alerts (all sources readable)"}
+  [PASS] ignored: count 0, ignored list has the card
+  [PASS] POST /state/unignore -> 200 -- HTTP 200
+GET /alerts [S3 unignored] -> HTTP 200
+  {"count": 1, "ignored": 0, "items": ["kanban:t_sample01 (kanban) Sample: draft the weekly summary"], "parked": 0, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts (1)", "label": "1", "parked": 0, "title": "1 urgent alert(s)"}
+  [PASS] unignored: count back to 1
+  [PASS] plugin state file written only under the throwaway home -- state.json, state.json.lock
+
+S4 all clear: card done, both sources readable
+GET /alerts [S4] -> HTTP 200
+  {"count": 0, "ignored": 0, "items": [], "parked": 0, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": false, "envelope_valid": true, "heading": "Alerts (0)", "label": "0", "parked": 0, "title": "No urgent alerts (all sources readable)"}
+  [PASS] count is 0
+  [PASS] state ok
+  [PASS] badge label '0', not alert colour
+  [PASS] heading 'Alerts (0)' (clean zero, sources readable)
+
+S5 cron source missing (no blocked cards left)
+GET /alerts [S5] -> HTTP 200
+  {"count": 0, "ignored": 0, "items": [], "parked": 0, "sources": {"cron": "error", "kanban": "ok"}, "state": "degraded"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts \u2014 status incomplete", "label": "?", "parked": 0, "title": "Alerts: 0 urgent; some sources unavailable \u2014 the total may be incomplete"}
+  [PASS] state degraded, cron source error
+  [PASS] count 0 but badge is '?' (unknown), not '0'
+  [PASS] badge stays alert colour while a source is missing
+  [PASS] heading says status incomplete, never '(0)'
+
+S6 cron source missing + blocked card
+GET /alerts [S6] -> HTTP 200
+  {"count": 1, "ignored": 0, "items": ["kanban:t_sample01 (kanban) Sample: draft the weekly summary"], "parked": 0, "sources": {"cron": "error", "kanban": "ok"}, "state": "degraded"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts \u2014 status incomplete \u00b7 1 known urgent", "label": "1!", "parked": 0, "title": "Alerts: 1 urgent; some sources unavailable \u2014 the total may be incomplete"}
+  [PASS] count 1 still shown, state degraded
+  [PASS] badge label '1!' (count with incomplete marker)
+  [PASS] heading 'Alerts — status incomplete · 1 known urgent'
+
+S7 kanban board missing (cron restored)
+GET /alerts [S7] -> HTTP 200
+  {"count": 0, "ignored": 0, "items": [], "parked": 0, "sources": {"cron": "ok", "kanban": "error"}, "state": "degraded"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts \u2014 status incomplete", "label": "?", "parked": 0, "title": "Alerts: 0 urgent; some sources unavailable \u2014 the total may be incomplete"}
+  [PASS] state degraded, kanban source error
+  [PASS] count 0 but badge '?' (unknown), not '0'
+  [PASS] heading says status incomplete, never '(0)'
+
+S8 everything restored
+GET /alerts [S8] -> HTTP 200
+  {"count": 1, "ignored": 0, "items": ["kanban:t_sample01 (kanban) Sample: draft the weekly summary"], "parked": 0, "sources": {"cron": "ok", "kanban": "ok"}, "state": "ok"}
+  badge {"alert": true, "envelope_valid": true, "heading": "Alerts (1)", "label": "1", "parked": 0, "title": "1 urgent alert(s)"}
+  [PASS] state ok, count 1, badge '1'
+
+R regression: envelopes that must never show a calm zero
+  [PASS] R1 healthy zero (both sources ok, count 0) -> badge '0', no alert, heading 'Alerts (0)' -- {"alert": false, "envelope_valid": true, "heading": "Alerts (0)", "label": "0", "parked": 0, "title": "No urgent alerts (all sources readable)"}
+  [PASS] R2 omitted cron key (zero count, kanban only) -> envelope rejected, badge '?' UNKNOWN, alert -- {"alert": true, "envelope_valid": false, "heading": "Alerts \u2014 status unknown", "label": "?", "parked": 0, "title": "Alert sources unavailable \u2014 urgent status is UNKNOWN, not zero."}
+  [PASS] R3 omitted kanban key (zero count, cron only) -> envelope rejected, badge '?' UNKNOWN, alert -- {"alert": true, "envelope_valid": false, "heading": "Alerts \u2014 status unknown", "label": "?", "parked": 0, "title": "Alert sources unavailable \u2014 urgent status is UNKNOWN, not zero."}
+  [PASS] R4 transport failure (no answer) -> badge '?' UNKNOWN, alert, heading 'status unknown' -- {"alert": true, "envelope_valid": false, "heading": "Alerts \u2014 status unknown", "label": "?", "parked": 0, "title": "Alert sources unavailable \u2014 urgent status is UNKNOWN, not zero."}
+  [PASS] R5 degraded known count (1 urgent, cron error) -> badge '1!' kept, heading shows the count as a minimum -- {"alert": true, "envelope_valid": true, "heading": "Alerts \u2014 status incomplete \u00b7 1 known urgent", "label": "1!", "parked": 0, "title": "Alerts: 1 urgent; some sources unavailable \u2014 the total may be incomplete"}
+
+server output (should be empty apart from shutdown): <none>
+  [PASS] plugin source tree unchanged by the test
+  [PASS] no __pycache__ written into the shipped tree
+  [PASS] throwaway home removed
+  [PASS] R6 pre-existing similarly named folder and its marker survived this run
+  [PASS] R7 this run used its own folder, not the pre-existing one
+
+RESULT: 48/48 checks passed
