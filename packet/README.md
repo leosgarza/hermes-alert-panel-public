@@ -4,7 +4,7 @@ Alert Panel adds a small alert badge to the Hermes Desktop status bar. The badge
 
 ```
 status bar:   [ 🔔 2 ]          red count = items that need you
-              [ 🔔 ? ]          "?" = a source could not be read (unknown, never zero)
+              [ 🔔 ? ]          "?" = a source could not be read and no urgent item is known (unknown, never zero)
               [ 🔔 0 ]          gray 0 = everything readable and nothing open
 ```
 
@@ -44,7 +44,7 @@ The copy-and-run steps were tested in a throwaway Hermes home with invented samp
 - Reads only Hermes' own data: the Kanban board database (opened read-only) and the cron job records (opened in query-only mode), and writes nothing to either.
 - Writes only its own state: its Park and Ignore choices, plus a lock file and short-lived temporary files beside them, in `<HERMES_HOME>/plugin-data/hermes-alert-panel/`.
 - Never unblocks or edits a card, never edits or runs a cron job, never sends a message, never calls a paid service, never spends money.
-- If a data source cannot be read, the badge shows "?" (unknown). It never shows a calm zero for data it could not read.
+- If a data source cannot be read, the badge shows "?" (unknown) when no urgent item is known, or the known count as "N!" when one is. It never shows a calm zero for data it could not read.
 
 ## Testing
 

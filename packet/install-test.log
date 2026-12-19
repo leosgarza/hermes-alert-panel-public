@@ -1,10 +1,10 @@
 Alert Panel -- fresh-home install test (invented sample data only)
-runtime: python 3.14.7 fastapi 0.133.1 uvicorn 0.54.0; node v26.10.0
+runtime: python 3.14.9 fastapi 0.133.1 uvicorn 0.54.0; node v26.10.0
 environment pins removed: HERMES_KANBAN_DB, HERMES_KANBAN_BOARD, HERMES_KANBAN_HOME (not passed); HERMES_HOME=<throwaway home>
-plugin source digest before: 8a5169ff89da52af
+plugin source digest before: 070b9078ea94d9dd
 sample home ready: home (kanban.db: 3 cards; cron: 2 invented jobs, 0 open incidents)
 installed plugin files (5): __init__.py, dashboard/manifest.json, dashboard/plugin_api.py, desktop/plugin.js, plugin.yaml
-dashboard API serving on 127.0.0.1:55374 (ephemeral)
+dashboard API serving on 127.0.0.1:56498 (ephemeral)
 
 S1 base: one blocked needs_input card, cron healthy
 GET /alerts [S1] -> HTTP 200

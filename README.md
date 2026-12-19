@@ -22,7 +22,7 @@ the list and act — without hunting through chats, boards, or job pages.
 | Badge | Meaning |
 |---|---|
 | Red count | Items need you now |
-| `?` | A source could not be read — **unknown, never zero** |
+| `?` | A source could not be read and no urgent item is known — **unknown, never zero** |
 | `N!` | A known count while another source is incomplete |
 | Gray count | Parked items (shown, but not counted as urgent) |
 | Gray `0` | Everything readable, nothing open |
@@ -89,7 +89,7 @@ invented sample data (see Testing).
   temp files beside them.
 - Never unblocks or edits a card, never edits or runs a cron job, never
   sends a message, never calls a paid service, never spends money.
-- If a source cannot be read, the badge shows `?` — unknown, not zero.
+- If a source cannot be read, the badge never shows a calm zero: it shows `?` when no urgent item is known, or the known count as `N!` when one is.
 
 ## Testing
 

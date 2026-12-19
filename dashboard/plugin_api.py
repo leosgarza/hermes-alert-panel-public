@@ -196,11 +196,17 @@ def _shared_root_of(home: Path) -> Path:
 #      board's DB is boards/<slug>/kanban.db (560).
 # Malformed or stale input falls through to the next rule; nothing here raises.
 # FAIL-CLOSED DIVERGENCE, access errors only: a probe that fails for an access reason (PermissionError, or any
-# OSError other than a missing path) is UNKNOWN, not absent. Python 3.14's Path.exists() returns False for a
-# PermissionError (Python 3.9.6 raises), so the host's board_exists() would fall through to the default board
-# there and show the default board's calm zero. This plugin keeps the named board selected instead (or the
-# default board when only the current-file read failed) and marks the Kanban source unknown. Missing and
-# archived boards still follow the host exactly.
+# OSError other than a missing path) is UNKNOWN, not absent. Checked on Python 3.14.9 against the hermes-agent
+# fork host (development probe, not shipped), three access errors differ:
+#   - unsearchable board folder: the host's Path.exists() returns False for a PermissionError (Python 3.9.6
+#     raises), so board_exists() falls through to the default board and its calm zero. This plugin keeps the
+#     named board selected instead.
+#   - unreadable current-board file: the host falls back to the default board. This plugin reads the default
+#     board too, but reports the Kanban source as an error.
+#   - unreadable archive record: the host's read_board_metadata() catches the error and treats the board as
+#     not archived, so it keeps the named board. This plugin keeps it too and reports the Kanban source as an error.
+# In every case the Kanban source reads as an error, never as the default board's zero. Missing and archived
+# boards still follow the host exactly.
 # The root is _kanban_root(), mirroring kanban_home() (kanban_db.py:401-410). Plugin code never imports hermes_cli.
 _BOARD_SLUG_RE = re.compile(r"[a-z0-9][a-z0-9\-_]{0,63}")  # kanban_db.py:374, applied after strip+lower
 

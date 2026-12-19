@@ -16,8 +16,11 @@ Two host modes:
     ``kanban_home()``, ``get_current_board()`` and ``kanban_db_path()`` is a development probe, not shipped.
 
 Unreadable boards (access errors, not missing ones) must read as unknown, never as the default board's
-calm zero. That is an intentional fail-closed divergence from the host: on Python 3.14, the host's
-Path.exists() returns False for a PermissionError (3.9 raises), so the host would fall through.
+calm zero. That is an intentional fail-closed divergence from the host. On Python 3.14, the host's
+Path.exists() returns False for a PermissionError (3.9 raises), so for an unsearchable board folder the host
+falls through to the default board. An unreadable current-board file also falls back to the default board.
+An unreadable archive record instead keeps the named board (the host reads it as not archived). The plugin
+reports unknown for all of these. See PACKET.md for the three cases.
 
 The Kanban board is SHARED BY DESIGN. hermes-agent ``hermes_cli/kanban_db.py:401-410``
 (``kanban_home()``): ``HERMES_KANBAN_HOME`` else ``get_default_hermes_root()``. It must never resolve
@@ -305,7 +308,8 @@ def chmod_during(path, mode):
 def unreadable_case(plugin_dir, owned, key, title, value, build, locks, expect):
     """One access-error case. The default board is clean and cron is healthy; the named board (or the
     current-file read) is made unreadable with chmod. Expected: the plugin stays on the board it could not
-    confirm, the Kanban source reads error with no items, and the badge is '?', never a calm '0'.
+    confirm, the Kanban source reads error with no items, and the badge is '?', never a calm '0'. These
+    layouts have no open cron incident, so no urgent count is known; with a known count the badge is 'N!'.
     locks: (path-of-root, mode) pairs; expect: path-of-root of the database the plugin must keep."""
     root = owned / f"unreadable-{key}" / ".hermes"
     make_db(root / "kanban.db")          # default: clean
@@ -331,10 +335,11 @@ def unreadable_case(plugin_dir, owned, key, title, value, build, locks, expect):
 
 
 def unreadable_board_check(plugin_dir, owned):
-    """Access errors must read as unknown, never as the default board's calm zero. Python 3.14's Path.exists()
-    returns False for a PermissionError, which would fall through to the clean default board; these cases pin
-    the fail-closed selection on every probe in the path: the named board's folder, its archive record, the
-    HERMES_KANBAN_BOARD env, and the current-board file."""
+    """Access errors must read as unknown, never as the default board's calm zero. For an unsearchable board
+    folder, Python 3.14's Path.exists() returns False for a PermissionError, which would fall through to the
+    clean default board. These cases pin the fail-closed selection on every probe in the path: the named
+    board's folder, its archive record (the host keeps the named board there), the HERMES_KANBAN_BOARD env,
+    and the current-board file."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         note("unreadable board checks skipped: running as root (file permissions do not apply)")
         return
