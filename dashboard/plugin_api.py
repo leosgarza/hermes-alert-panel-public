@@ -43,7 +43,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 def _launch_home() -> Path:
-    """The launch HERMES_HOME setting when present, else ~/.hermes. Shared root: the kanban board lives here."""
+    """The launch HERMES_HOME setting when present, else ~/.hermes. Not the Kanban root: see _kanban_root()."""
     return Path(os.environ.get("HERMES_HOME", "").strip() or str(Path.home() / ".hermes")).expanduser()
 
 
@@ -156,11 +156,35 @@ def _first_lines(text, count: int = 5, limit: int = 600) -> str:
 
 
 # ── kanban ──────────────────────────────────────────────────────────────────
+def _kanban_root() -> Path:
+    """The shared root that holds the Kanban board: the host's ``kanban_home()``.
+
+    hermes-agent ``hermes_cli/kanban_db.py:401-410``: ``HERMES_KANBAN_HOME`` if set, else
+    ``hermes_constants.get_default_hermes_root()``. The board is shared across profiles BY DESIGN, so this
+    is the process root and never the request's ``?profile=`` home. A process launched AS a named profile
+    (HERMES_HOME=<root>/profiles/<name>) resolves to <root>, where the board lives. Standalone (no host),
+    the same profile-layout rule is applied to the launch home.
+    """
+    override = os.environ.get("HERMES_KANBAN_HOME", "").strip()
+    if override:
+        return Path(override).expanduser()
+    try:
+        from hermes_constants import get_default_hermes_root
+    except ImportError:  # no host API (standalone fixtures) or a host without get_default_hermes_root
+        return _shared_root_of(_launch_home())
+    return Path(get_default_hermes_root()).expanduser()
+
+
+def _shared_root_of(home: Path) -> Path:
+    """Standalone stand-in for the host's profile-layout rule: <root>/profiles/<name> -> <root>."""
+    return home.parent.parent if home.parent.name == "profiles" else home
+
+
 def _kanban_path() -> Path:
     pin = os.environ.get("HERMES_KANBAN_DB", "").strip()
     if pin:
         return Path(pin).expanduser()
-    root = Path(os.environ.get("HERMES_KANBAN_HOME") or _launch_home()).expanduser()
+    root = _kanban_root()
     current = ""
     try:
         current = (root / "kanban" / "current").read_text(encoding="utf-8-sig").strip()

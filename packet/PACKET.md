@@ -57,6 +57,7 @@ python3 packet/fixtures/render_shots.py --python <python with fastapi and uvicor
 
 Tested:
 - The backend under the same loading path the Hermes plugin host uses, serving sample data over HTTP.
+- Profile homes (`packet/fixtures/profile_home_check.py`): cron and state follow the served profile. The Kanban board stays on the shared root, even when the process is launched as a named profile or a secondary profile is served. Pass a hermes-agent checkout as its second argument to run the check against the real `hermes_constants` and `kanban_home()`.
 - The desktop's real parsing, badge and heading functions, evaluated on each answer.
 - Park, un-park, ignore and un-ignore round trips, which write only the plugin's own state file.
 
