@@ -7,7 +7,7 @@ What is rendered
     on an invented sample home. Three states are captured from that API:
       alert   one blocked card                         -> badge "1"
       clear   card done, cron healthy                  -> badge "0"
-      unknown cron store missing, card done (degraded) -> badge "?"
+      unknown cron store missing, card done (degraded) -> badge "?" (no urgent item known)
   * Harness only: a stand-in for the Hermes Desktop SDK (render/sdk-stub.js), React 19
     and generic CSS. It is NOT a capture of the Hermes Desktop app's theme or chat host.
 

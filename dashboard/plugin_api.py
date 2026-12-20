@@ -190,21 +190,28 @@ def _shared_root_of(home: Path) -> Path:
 #      board_exists, 493-498) and is not archived (_existing, 439-440). "default" is a normal
 #      candidate here, so an explicit default wins over the current file (get_current_board 427-449).
 #   3. <root>/kanban/current, normalized, used only if its board exists (current-file branch,
-#      451-462). The host applies NO archived check on this branch. remove_board clears the file when
-#      it archives the active board (kanban_db_boards.py:178-179), so an archived current file is stale.
+#      451-462). The host applies NO archived check on this branch and keeps a readable archived board
+#      selected. The plugin keeps it selected too, and probes the archive record only for readability.
+#      remove_board clears the file when it archives the active board (kanban_db_boards.py:178-179), so an
+#      archived current file is stale.
 #   4. Otherwise "default" (464), whose DB is <root>/kanban.db (kanban_db_path, 556-559). A named
 #      board's DB is boards/<slug>/kanban.db (560).
 # Malformed or stale input falls through to the next rule; nothing here raises.
 # FAIL-CLOSED DIVERGENCE, access errors only: a probe that fails for an access reason (PermissionError, or any
-# OSError other than a missing path) is UNKNOWN, not absent. Checked on Python 3.14.9 against the hermes-agent
-# fork host (development probe, not shipped), three access errors differ:
-#   - unsearchable board folder: the host's Path.exists() returns False for a PermissionError (Python 3.9.6
-#     raises), so board_exists() falls through to the default board and its calm zero. This plugin keeps the
-#     named board selected instead.
-#   - unreadable current-board file: the host falls back to the default board. This plugin reads the default
-#     board too, but reports the Kanban source as an error.
-#   - unreadable archive record: the host's read_board_metadata() catches the error and treats the board as
-#     not archived, so it keeps the named board. This plugin keeps it too and reports the Kanban source as an error.
+# OSError other than a missing path) is UNKNOWN, not absent. Checked on Python 3.14.7 against the hermes-agent
+# fork host (development probe, not shipped). The host treats an inaccessible candidate as absent and tries
+# the NEXT selection rule, so it can select a valid current board or the default board. The tested default
+# layout had no usable remaining candidate, so the default board was the host's answer there.
+#   - unsearchable board folder (env or current file names it): the host's Path.exists() returns False for a
+#     PermissionError (Python 3.9.6 raises), so the host treats that candidate as absent and tries the next
+#     rule. Env=ops (folder unsearchable) with a valid current file naming another board: the host returned
+#     that other board. This plugin keeps the named board selected, unverified.
+#   - unreadable current-board file: the host's read fails and it returns the default board (the last rule).
+#     This plugin reads the default board too, but reports the Kanban source as an error.
+#   - unreadable archive record (env or current file names the board): the host's read_board_metadata() catches
+#     the error and treats the board as not archived, so it keeps the named board. The current-file branch does
+#     not read the record at all on the host. This plugin keeps the board selected and reports the Kanban
+#     source as an error.
 # In every case the Kanban source reads as an error, never as the default board's zero. Missing and archived
 # boards still follow the host exactly.
 # The root is _kanban_root(), mirroring kanban_home() (kanban_db.py:401-410). Plugin code never imports hermes_cli.
@@ -292,6 +299,11 @@ def _active_board(root: Path):
     if current:
         state, reason = _board_state(root, current)
         if state == "present":
+            # The host keeps a readable archived current board selected, so this only confirms the archive
+            # record can be read. An unreadable record is unknown, never read as not-archived. Still selected.
+            archived, reason = _board_archived(root, current)
+            if archived == "unknown":
+                return current, f"Kanban board '{current}' archive status could not be read ({reason})"
             return current, ""
         if state == "unknown":
             return current, f"Kanban board '{current}' could not be checked ({reason})"

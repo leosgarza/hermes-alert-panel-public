@@ -1,7 +1,7 @@
 name: hermes-alert-panel
 label: Alert Panel
 version: 0.7.0
-description: Actionable alert badge and panel — open an alarm in a new chat, park it (with optional reminder), ignore it, or jump to the real page; parked/ignored state is stored only in the plugin's own file, and unavailable data shows as unknown, never an alert.
+description: Actionable alert badge and panel — open an alarm in a new chat, park it (with optional reminder), ignore it, or jump to the real page; parked/ignored state is stored only in the plugin's own file, and unavailable data is never invented as an urgent item (the badge shows ? only when no urgent item is known and a source cannot be read, otherwise N! with the known count).
 author: Leo Garza
 license: MIT
 manifest_version: 2

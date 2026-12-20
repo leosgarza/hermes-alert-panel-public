@@ -17,10 +17,12 @@ Two host modes:
 
 Unreadable boards (access errors, not missing ones) must read as unknown, never as the default board's
 calm zero. That is an intentional fail-closed divergence from the host. On Python 3.14, the host's
-Path.exists() returns False for a PermissionError (3.9 raises), so for an unsearchable board folder the host
-falls through to the default board. An unreadable current-board file also falls back to the default board.
-An unreadable archive record instead keeps the named board (the host reads it as not archived). The plugin
-reports unknown for all of these. See PACKET.md for the three cases.
+Path.exists() returns False for a PermissionError (3.9 raises). The host treats that inaccessible candidate
+as absent and tries the NEXT selection rule, so it can select a valid current board or the default board
+(the tested default layout had no usable remaining candidate). An unreadable current-board file makes the host
+return the default board. An unreadable archive record instead keeps the named board (the host reads it as
+not archived). The plugin keeps the candidate it could not confirm and reports unknown for all of these.
+See PACKET.md for the three cases.
 
 The Kanban board is SHARED BY DESIGN. hermes-agent ``hermes_cli/kanban_db.py:401-410``
 (``kanban_home()``): ``HERMES_KANBAN_HOME`` else ``get_default_hermes_root()``. It must never resolve
@@ -310,7 +312,8 @@ def unreadable_case(plugin_dir, owned, key, title, value, build, locks, expect):
     current-file read) is made unreadable with chmod. Expected: the plugin stays on the board it could not
     confirm, the Kanban source reads error with no items, and the badge is '?', never a calm '0'. These
     layouts have no open cron incident, so no urgent count is known; with a known count the badge is 'N!'.
-    locks: (path-of-root, mode) pairs; expect: path-of-root of the database the plugin must keep."""
+    locks: (path-of-root, mode) pairs; expect: path-of-root of the database the plugin must keep.
+    Returns the envelope so a case can also check the recorded reason."""
     root = owned / f"unreadable-{key}" / ".hermes"
     make_db(root / "kanban.db")          # default: clean
     sample.build_cron(root / "cron")     # cron: healthy and readable
@@ -332,6 +335,7 @@ def unreadable_case(plugin_dir, owned, key, title, value, build, locks, expect):
           sources["cron"]["status"] == "ok")
     check(f"unreadable {key}: badge is '?' (unknown), never a calm '0'",
           bool(view) and view["label"] == "?")
+    return envelope
 
 
 def unreadable_board_check(plugin_dir, owned):
@@ -339,7 +343,7 @@ def unreadable_board_check(plugin_dir, owned):
     folder, Python 3.14's Path.exists() returns False for a PermissionError, which would fall through to the
     clean default board. These cases pin the fail-closed selection on every probe in the path: the named
     board's folder, its archive record (the host keeps the named board there), the HERMES_KANBAN_BOARD env,
-    and the current-board file."""
+    the current-board file, and the archive record of a board selected by the current-board file."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         note("unreadable board checks skipped: running as root (file permissions do not apply)")
         return
@@ -362,6 +366,13 @@ def unreadable_board_check(plugin_dir, owned):
     unreadable_case(plugin_dir, owned, "4", "current-board file unreadable (default board is clean)",
                     None, layout(ops_board, current("ops\n")),
                     [(lambda r: r / "kanban" / "current", 0)], lambda r: r / "kanban.db")
+    # Current-file selection with an unreadable archive record. The host keeps the board (no archived check on
+    # this branch); the plugin keeps it too, but its kanban error names the unreadable record, not a generic failure.
+    env5 = unreadable_case(plugin_dir, owned, "5", "current-board file names ops, archive record unreadable",
+                           None, layout(ops_board, current("ops\n")),
+                           [(lambda r: ops_dir(r) / "board.json", 0)], lambda r: ops_dir(r) / "kanban.db")
+    check("unreadable 5: kanban error names the archive record that could not be read",
+          "archive status could not be read" in (env5["sources"]["kanban"].get("error") or ""))
 
 
 def main():
