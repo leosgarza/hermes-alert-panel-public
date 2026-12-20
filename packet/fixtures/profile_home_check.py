@@ -340,8 +340,11 @@ def unreadable_case(plugin_dir, owned, key, title, value, build, locks, expect):
 
 def unreadable_board_check(plugin_dir, owned):
     """Access errors must read as unknown, never as the default board's calm zero. For an unsearchable board
-    folder, Python 3.14's Path.exists() returns False for a PermissionError, which would fall through to the
-    clean default board. These cases pin the fail-closed selection on every probe in the path: the named
+    folder, Python 3.14's Path.exists() returns False for a PermissionError. The host then treats that
+    candidate as absent and tries the NEXT selection rule, which may select a valid current board or the
+    default board. This fixture's layouts have no remaining usable candidate, so the host selects the
+    default board here; the plugin must still not present that default zero as a confirmed answer.
+    These cases pin the fail-closed selection on every probe in the path: the named
     board's folder, its archive record (the host keeps the named board there), the HERMES_KANBAN_BOARD env,
     the current-board file, and the archive record of a board selected by the current-board file."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:

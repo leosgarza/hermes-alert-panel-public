@@ -104,12 +104,14 @@ function useAlerts(ctx) {
   return { data, failed, reload: () => setNonce(n => n + 1) }
 }
 
-// Badge: red + gentle blink on ANY >=1 active alarm. A degraded or transport
-// failure is alert-styled too: '?' when no urgent item is known, 'N!' when the
-// known count is >0. Unavailable data is never an invented urgent item, but the
-// badge is not neutral. Only a per-source 'unknown' status (not produced by the
-// backend, which reports 'error') gives a neutral '?'. Calm only when sources
-// are known and zero ACTIVE alarms exist.
+// Badge: red + gentle blink on ANY >=1 active alarm. A transport failure (the
+// request failed or returned no data) clears the data and always shows an
+// alert-styled '?'; no count is kept from earlier data. A valid DEGRADED
+// response (a source is incomplete) is alert-styled too: 'N!' when its known
+// count is >0, otherwise '?'. Unavailable data is never an invented urgent
+// item, but the badge is not neutral. Only a per-source 'unknown' status (not
+// produced by the backend, which reports 'error') gives a neutral '?'. Calm
+// only when sources are known and zero ACTIVE alarms exist.
 // Parked alarms are not counted red; their count is shown small and gray.
 function badgeView(data, failed) {
   const parked = data ? data.parked.length : 0
